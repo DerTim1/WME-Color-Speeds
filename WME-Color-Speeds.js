@@ -3,7 +3,7 @@
 // ==UserScript==
 // @name             WME Color Speeds
 // @name:fr          WME Color Speeds
-// @version          2026.06.19.001
+// @version          2026.12.17.001
 // @description      Adds colors to road segments to show their speed
 // @description:fr   Colorisation des segments selon leurs vitesses.
 // @include          https://www.waze.com/editor*
@@ -45,8 +45,8 @@ function colorSpeeds() {
     const scriptName = GM_info.script.name;
     const currentVersion = GM_info.script.version;
     const storageKey = "WMEColorSpeeds";
-    const changelogFrench = "UPDATED: Fix wrong side of road.<br><br>TODO: ";
-    const changelogEnglish = "UPDATED: Fix wrong side of road.<br><br>TODO: ";
+    const changelogFrench = "MISE À JOUR : Correction d'une fuite de mémoire : la couche Color Speeds n'accumule plus les éléments supprimés dans WME (identifiants d'éléments stables, éléments supprimés par identifiant avant de redessiner).<br><br>TODO: ";
+    const changelogEnglish = "UPDATED: Fix memory leak: the Color Speeds layer no longer piles up removed features in WME (stable feature ids, features removed by id before redrawing).<br><br>TODO: ";
     const greasyForkUrl = GM_info.script.namespace;
     const downloadUrl = "https://greasyfork.org/scripts/14044-wme-color-speeds/code/wme-color-speeds.user.js";
     const forumUrl = "https://www.waze.com/discuss/t/script-wme-color-speeds-v1-2-6/179401";
@@ -2432,8 +2432,31 @@ const dashStyles = [
         checkUnit();
         createCSS();
     }
+    // IDs of the features currently on the layer. They are removed by id before
+    // redrawing, because removeAllFeaturesFromLayer leaves them in the SDK's
+    // internal featureMap, which then grows without bound.
+    const csFeatureIds = new Set();
+    function addCSFeature(feature) {
+        try {
+            sdk.Map.addFeatureToLayer({ feature, layerName: CSLayer.name });
+            if (feature.id !== undefined)
+                csFeatureIds.add(feature.id);
+        }
+        catch (err) {
+            log("err addFeatureToLayer: ", err);
+        }
+    }
     function SCColor() {
         //log('SCColor');
+        if (csFeatureIds.size > 0) {
+            try {
+                sdk.Map.removeFeaturesFromLayer({ featureIds: [...csFeatureIds], layerName: CSLayer.name });
+            }
+            catch (err) {
+                log("err removeFeaturesFromLayer: ", err);
+            }
+            csFeatureIds.clear();
+        }
         try {
             sdk.Map.removeAllFeaturesFromLayer({ layerName: CSLayer.name });
         }
@@ -2606,6 +2629,7 @@ const dashStyles = [
                 } // other
                 if (newColor !== undefined) {
                     const points = shiftGeometry(shiftValue, seg.geometry.coordinates, CSCountry.isLeftHandTraffic);
+                    // Stable id per segment and direction, so redraws reuse the same ids
                     const newline = turf.lineString(points, {
                         styleName: "colorspeedsLineStyle",
                         style: {
@@ -2614,8 +2638,8 @@ const dashStyles = [
                             strokeWidth: newWidth,
                             strokeDashstyle: newDashes,
                         },
-                    }, { id: `ColorSpeeds_${points.toString()}` });
-                    sdk.Map.addFeatureToLayer({ feature: newline, layerName: CSLayer.name });
+                    }, { id: `ColorSpeeds_${seg.id}_fwd` });
+                    addCSFeature(newline);
                     //log("segment id: " + attributes.id + ' newColor: '+ newColor + ' segment.CSpeedsFwd.fwdColor: ' + segment.CSpeedsFwd.fwdColor + ' lineFeature: ',lineFeature);
                 }
             }
@@ -2650,6 +2674,7 @@ const dashStyles = [
                 } // other
                 if (newColor !== undefined) {
                     const points = shiftGeometry(shiftValue, seg.geometry.coordinates, !CSCountry.isLeftHandTraffic);
+                    // Stable id per segment and direction, so redraws reuse the same ids
                     const newline = turf.lineString(points, {
                         styleName: "colorspeedsLineStyle",
                         style: {
@@ -2658,8 +2683,8 @@ const dashStyles = [
                             strokeWidth: newWidth,
                             strokeDashstyle: newDashes,
                         },
-                    }, { id: `ColorSpeeds_${points.toString()}` });
-                    sdk.Map.addFeatureToLayer({ feature: newline, layerName: CSLayer.name });
+                    }, { id: `ColorSpeeds_${seg.id}_rev` });
+                    addCSFeature(newline);
                 }
             }
         }
